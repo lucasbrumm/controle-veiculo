@@ -1,56 +1,75 @@
-# Welcome to your Expo app 👋
+# Controle de Veículo (protótipo)
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+App Android em React Native + Expo (SDK 58, TypeScript, Expo Router) para:
 
-## Get started
+- cadastrar veículos (tipo, marca, modelo, ano, placa);
+- informar o odômetro digitando **ou tirando foto do visor** (OCR no próprio aparelho com ML Kit, sempre com correção manual);
+- (esqueleto) medir km pelo GPS em segundo plano;
+- (esqueleto) avisar quando abastecer e quando trocar o óleo.
 
-1. Install dependencies
+Tudo fica salvo no aparelho (SQLite). Não há servidor nem login.
 
-   ```bash
-   npm install
-   ```
+## Como rodar
 
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+O OCR e o GPS em segundo plano usam módulos nativos, então **não funciona no Expo Go**. É preciso um *development build*.
 
 ```bash
-npm run reset-project
+npm install
+
+# Opção A: build local (precisa do Android Studio/SDK e um celular com depuração USB ou emulador)
+npx expo run:android
+
+# Opção B: build na nuvem com EAS (sem Android Studio). Gera um APK para instalar no celular.
+npx eas-cli@latest login
+npx eas-cli@latest build --profile development --platform android
+# instale o APK e depois, no PC:
+npx expo start --dev-client
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+Depois de instalado, as mudanças no código JS recarregam na hora (só precisa rebuildar se adicionar módulo nativo ou mexer no `app.json`).
 
-### Other setup steps
+Verificações: `npx tsc --noEmit` e `npx expo lint`.
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+## Estrutura
 
-## Learn more
+```
+src/
+  app/                       telas (Expo Router: cada arquivo é uma rota)
+    _layout.tsx              pilha de navegação; registra a tarefa de GPS e as notificações
+    index.tsx                lista de veículos
+    vehicle/new.tsx          cadastro -> já abre a tela do odômetro
+    vehicle/[id]/index.tsx   detalhe: km atual, lembretes, GPS, histórico
+    vehicle/[id]/odometer.tsx  informar odômetro (foto + OCR + correção manual)
+    vehicle/[id]/edit.tsx    editar veículo
+  db/database.ts             abre o SQLite e roda migrações (PRAGMA user_version)
+  db/vehicles.ts             consultas: veículos, leituras, abastecimentos, trocas de óleo, trechos de GPS
+  ocr/odometer-ocr.ts        ML Kit + heurística para achar o número do odômetro na foto
+  tracking/location-task.ts  tarefa de GPS em segundo plano (esqueleto)
+  reminders/reminders.ts     cálculo de óleo/combustível e notificações locais
+  ui/                        componentes simples (cartão, campo, botão) e formulário do veículo
+```
 
-To learn more about developing your project with Expo, look at the following resources:
+## Como as peças se encaixam
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+**Km atual** = última leitura do odômetro + km medidos pelo GPS *depois* dela. Cada nova leitura "zera" o erro do GPS.
 
-## Join the community
+**OCR do odômetro**: a foto é recortada pelo usuário (deixar só os números ajuda muito), o ML Kit lê o texto e o app escolhe o número mais provável: mais dígitos, texto maior e próximo (acima) da última leitura. Ignora números com decimal (geralmente o parcial/TRIP). Os outros números encontrados aparecem como opções para tocar, e o campo é sempre editável.
 
-Join our community of developers creating universal apps.
+**Troca de óleo**: última troca registrada + intervalo do veículo (padrão 10.000 km). Avisa a 500 km do limite.
 
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+**Abastecimento**: capacidade do tanque × consumo médio = autonomia. Conta a partir do último "Abasteci (tanque cheio)". Avisa quando restam 20% da autonomia.
+
+**GPS**: `expo-location` com `startLocationUpdatesAsync` + `expo-task-manager`, rodando como serviço em primeiro plano (notificação fixa, exigência do Android). Filtra pontos imprecisos, ruído parado e saltos impossíveis.
+
+## Próximos passos sugeridos
+
+1. Testar o OCR em vários painéis (digital, analógico, à noite) e ajustar a heurística em `src/ocr/odometer-ocr.ts`.
+2. Tela de abastecimento com litros e valor, para calcular o consumo real em vez do informado.
+3. Iniciar o GPS automaticamente ao conectar no Bluetooth do carro ou ao detectar movimento em velocidade de veículo.
+4. Lembrete de óleo também por tempo (ex.: 6 ou 12 meses), não só por km.
+5. Backup/exportação dos dados.
+
+## Observações
+
+- `@react-native-ml-kit/text-recognition` é uma biblioteca da comunidade (módulo nativo "antigo"). Se ela der problema no build com a Nova Arquitetura do React Native, a tela de odômetro mostra o erro e continua funcionando pela digitação manual. A alternativa seria trocar por outro módulo de OCR com ML Kit.
+- O Android pode matar serviços em segundo plano em alguns fabricantes (Xiaomi, Samsung etc.). Pode ser necessário desativar a "otimização de bateria" para o app.
